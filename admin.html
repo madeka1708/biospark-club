@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<title>Админ — BioSpark Club</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f4ec,#101712);--card:light-dark(#fffdf7,#141d17);--ink:light-dark(#262a27,#e9e6dc);--mute:light-dark(#5b625c,#a7b0a6);--line:light-dark(#dcd5c3,#2a372e);--forest:light-dark(#1e3b2a,#2f5c40)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 120px}
+h1{font:500 30px Georgia,serif;margin:0 0 16px}
+label{display:grid;gap:4px;margin-bottom:14px;font-size:14px;font-weight:600}
+input,select,textarea{font:16px system-ui,sans-serif;font-weight:400;padding:10px;width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+textarea{min-height:130px;resize:vertical}input[type=checkbox]{width:20px;height:20px}
+.ck{display:flex;gap:8px;align-items:center;font-weight:400}
+small{font-weight:400;color:var(--mute)}
+button{min-height:42px;padding:0 16px;font:500 15px system-ui,sans-serif;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.p{background:var(--forest);border-color:var(--forest);color:#fff}button:disabled{opacity:.5;cursor:default}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}nav button[aria-pressed=true]{background:var(--forest);color:#fff}
+.it{display:flex;gap:8px;align-items:center;border:1px solid var(--line);background:var(--card);padding:10px 12px;margin-top:8px}
+.it div{flex:1;min-width:0;overflow-wrap:anywhere}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap}
+#msg{white-space:pre-wrap;margin:0 0 14px;padding:10px 14px;border-left:3px solid #c88a00;background:var(--card)}
+</style>
+</head>
+<body>
+<main>
+<h1>BioSpark — админ-панель</h1>
+<p id="msg" role="status" hidden></p>
+
+<section id="login">
+<label>Репозиторий <small>в виде логин/название, например aliya/biospark-club</small><input id="repo" autocomplete="off"></label>
+<label>Ветка<input id="branch" value="main"></label>
+<label>Ключ доступа GitHub (token) <small>как его получить — в README, раздел «Ключ администратора»</small><input id="token" type="password" autocomplete="off"></label>
+<label class="ck"><input type="checkbox" id="keep"> Запомнить на этом устройстве (только на своём личном)</label>
+<button class="p" id="enter">Войти</button>
+</section>
+
+<section id="panel" hidden>
+<nav id="tabs"></nav>
+<div id="view"></div>
+<div class="bar"><span id="state">Нет изменений</span><button class="p" id="publish" disabled>Опубликовать на сайте</button><button id="out">Выйти</button></div>
+</section>
+</main>
+<script>
+"use strict";
+const CATS=["Air Pollution","Water Resources","Climate Change","Waste Management","Biodiversity","Sustainable Development","Environmental Health","Environmental Technology"];
+const TYPES=["Research Paper","Article","Presentation","Environmental Project","Infographic","Educational Material"];
+const KINDS=["Expert meetings","Workshops","Lectures","Clean-ups","Tree planting","Recycling campaigns","Volunteering","Student projects"];
+// [ключ, подпись, тип, доп.]
+const SCHEMA={
+ news:{name:"Новости",one:"новость",title:"title",f:[["title","Заголовок","text",1],["date","Дата","date",1],["text","Текст","area",1],["photo","Фото","image"],["link","Ссылка (https://…)","url"]]},
+ publications:{name:"Публикации",one:"публикацию",title:"title",f:[["title","Название","text",1],["authors","Авторы","authors"],["date","Дата","date",1],["category","Категория","select",CATS],["type","Тип","select",TYPES],["abstract","Аннотация","area"],["body","Полный текст","area"],["keywords","Ключевые слова (через запятую)","text"],["file","PDF или презентация","file"],["link","Внешняя ссылка (https://…)","url"],["featured","Показывать в избранном на главной","check"],["hidden","Скрыть с сайта","check"]]},
+ authors:{name:"Авторы",one:"автора",title:"name",f:[["name","Имя и фамилия","text",1],["grade","Класс (например, Grade 10)","text"],["interests","Интересы (через запятую)","text"],["bio","О себе","area"],["photo","Фото (только с разрешения ученика)","image"]]},
+ events:{name:"Мероприятия",one:"мероприятие",title:"title",f:[["title","Название","text",1],["date","Дата","date",1],["kind","Вид","select",KINDS],["place","Место","text"],["description","Описание","area"],["info","Подробности","area"],["photos","Фотографии","images"]]},
+ site:{name:"Настройки",f:[["intro","Вступление на главной (пусто — стандартное)","area"],["founderName","Имя основателя","text"],["founderNote","Подпись под титулами","text"],["founderPhoto","Фото основателя","image"],["contact","Как вступить в клуб (без личных телефонов)","text"],["submitFormUrl","Ссылка на Google Form для работ (https://…)","url"]]}
+};
+const $=s=>document.querySelector(s);
+function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+let cfg,data,sha,dirty=false,busy=false,tab="news";
+const uploads=new Map(); // путь в репозитории -> base64
+
+function say(t){const m=$("#msg");m.textContent=t||"";m.hidden=!t;if(t)window.scrollTo(0,0)}
+function touch(){dirty=true;$("#state").textContent="Есть неопубликованные изменения";$("#publish").disabled=false}
+function clean(){dirty=false;uploads.clear();$("#state").textContent="Нет изменений";$("#publish").disabled=true}
+
+async function gh(path,opts={}){
+ const r=await fetch("https://api.github.com/repos/"+cfg.repo+path,{cache:"no-store",...opts,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+cfg.token,...(opts.body?{"Content-Type":"application/json"}:{})}});
+ if(!r.ok){
+  const why={401:"Ключ неверный или просрочен.",403:"У ключа нет прав (нужно Contents: Read and write) или превышен лимит запросов.",404:"Не найден репозиторий, ветка или data.js. Проверьте написание и доступ ключа.",409:"Репозиторий пуст или изменился.",422:"GitHub не принял изменения: возможно, кто-то опубликовал одновременно с вами."}[r.status];
+  throw new Error((why||"Ошибка GitHub")+" (код "+r.status+")");
+ }
+ return r.json();
+}
+const post=(path,body,method="POST")=>gh(path,{method,body:JSON.stringify(body)});
+const fromB64=b=>new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+const toB64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(",")[1]);r.onerror=no;r.readAsDataURL(blob)});
+
+async function load(){
+ const f=await gh("/contents/data.js?ref="+encodeURIComponent(cfg.branch));
+ const t=fromB64(f.content),a=t.indexOf("=",t.indexOf("window.BIOSPARK"));
+ try{data=JSON.parse(t.slice(a+1).trim().replace(/;$/,""))}
+ catch(e){throw new Error("data.js повреждён или в старом формате. Замените его на data.js из архива.")}
+ sha=f.sha;data.site=data.site||{};for(const k of ["news","publications","authors","events"])data[k]=data[k]||[];
+}
+
+async function publish(){
+ if(busy)return;busy=true;$("#publish").disabled=true;$("#state").textContent="Публикую…";say("");
+ try{
+  const ref=await gh("/git/ref/heads/"+encodeURIComponent(cfg.branch)),head=ref.object.sha;
+  const now=await gh("/contents/data.js?ref="+head);
+  if(now.sha!==sha)throw new Error("Пока вы редактировали, data.js изменил кто-то другой. Скопируйте свой текст, обновите страницу и внесите изменения ещё раз.");
+  const base=await gh("/git/commits/"+head);
+  const text='/* BioSpark Club content. Edit it on the admin.html page. Keep it valid JSON after the "=". */\nwindow.BIOSPARK = '+JSON.stringify(data,null,2)+";\n";
+  const tree=[];
+  // загружаем только те файлы, на которые есть ссылки
+  for(const [path,content] of uploads) if(text.includes(JSON.stringify(path))){
+   const blob=await post("/git/blobs",{content,encoding:"base64"});tree.push({path,mode:"100644",type:"blob",sha:blob.sha});
+  }
+  const d=await post("/git/blobs",{content:text,encoding:"utf-8"});tree.push({path:"data.js",mode:"100644",type:"blob",sha:d.sha});
+  const t=await post("/git/trees",{base_tree:base.tree.sha,tree});
+  const c=await post("/git/commits",{message:"Update site content",tree:t.sha,parents:[head]});
+  await post("/git/refs/heads/"+encodeURIComponent(cfg.branch),{sha:c.sha},"PATCH");
+  sha=d.sha;clean();say("Опубликовано. Сайт обновится через 1–2 минуты.");
+ }catch(e){touch();say("Не опубликовано: "+e.message)}
+ busy=false;
+}
+
+const LAT={а:"a",ә:"a",б:"b",в:"v",г:"g",ғ:"g",д:"d",е:"e",ё:"e",ж:"zh",з:"z",и:"i",й:"i",к:"k",қ:"q",л:"l",м:"m",н:"n",ң:"n",о:"o",ө:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ұ:"u",ү:"u",ф:"f",х:"h",һ:"h",ц:"ts",ч:"ch",ш:"sh",щ:"sch",ы:"y",і:"i",э:"e",ю:"yu",я:"ya"};
+const slug=s=>[...String(s).toLowerCase()].map(c=>LAT[c]??c).join("").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,50)||"item";
+
+async function addFile(file,isImage){
+ if(file.size>25*1024*1024)throw new Error("Файл больше 25 МБ.");
+ let blob=file,ext=(file.name.match(/\.([a-z0-9]+)$/i)||[,"bin"])[1].toLowerCase();
+ if(isImage){ // уменьшаем фото и убираем из него геометку и прочие метаданные
+  let bmp;try{bmp=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){throw new Error("Это фото не читается. Сохраните его как JPG или PNG.")}
+  const k=Math.min(1,1600/Math.max(bmp.width,bmp.height)),cv=el("canvas",{width:Math.round(bmp.width*k),height:Math.round(bmp.height*k)}),x=cv.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(bmp,0,0,cv.width,cv.height);
+  blob=await new Promise(ok=>cv.toBlob(ok,"image/jpeg",.85));ext="jpg";
+ }else if(!["pdf","ppt","pptx","doc","docx"].includes(ext))throw new Error("Можно загрузить только PDF, PowerPoint или Word.");
+ const path=(isImage?"images/":"files/")+slug(file.name.replace(/\.[^.]+$/,""))+"-"+Date.now().toString(36)+"."+ext;
+ uploads.set(path,await toB64(blob));return path;
+}
+
+// obj меняется только по кнопке «Готово»
+function field([key,label,type,extra],obj){
+ const wrap=el("label",{},label);
+ if(type==="check"){wrap.className="ck";const i=el("input",{type:"checkbox",checked:!!obj[key]});i.onchange=()=>obj[key]=i.checked;wrap.prepend(i);return wrap}
+ if(type==="authors"){
+  const box=el("div",{},el("b",{textContent:label}));obj[key]=[...(obj[key]||[])];
+  if(!data.authors.length)box.append(el("p",{},el("small",{textContent:"Сначала добавьте авторов на вкладке «Авторы»."})));
+  for(const a of data.authors){const i=el("input",{type:"checkbox",checked:obj[key].includes(a.id)});i.onchange=()=>obj[key]=i.checked?[...obj[key],a.id]:obj[key].filter(x=>x!==a.id);box.append(el("label",{className:"ck"},i,a.name))}
+  return box;
+ }
+ if(type==="file"||type==="image"||type==="images"){
+  const many=type==="images",img=type!=="file";
+  const box=el("div",{style:"margin-bottom:14px"},el("b",{textContent:label})),list=el("div");
+  const i=el("input",{type:"file",multiple:many,accept:img?"image/*":".pdf,.ppt,.pptx,.doc,.docx"});
+  const draw=()=>{list.replaceChildren(...[].concat(obj[key]||[]).filter(Boolean).map(p=>{const b=el("button",{type:"button",textContent:"Убрать"});b.onclick=()=>{obj[key]=many?obj[key].filter(x=>x!==p):"";draw()};return el("div",{className:"it"},el("div",{textContent:p}),b)}))};
+  i.onchange=async()=>{const form=i.closest("form"),ok=form.querySelector("[type=submit]");ok.disabled=true;say("");
+   try{for(const f of i.files){const p=await addFile(f,img);obj[key]=many?[...(obj[key]||[]),p]:p}}catch(e){say(e.message)}
+   i.value="";ok.disabled=false;draw()};
+  draw();box.append(list,i);return box;
+ }
+ const i=type==="area"?el("textarea"):type==="select"?el("select",{},...extra.map(v=>el("option",{textContent:v}))):el("input",{type});
+ if(type==="select"&&!obj[key])obj[key]=extra[0];
+ if(extra===1)i.required=true;
+ if(type==="url")i.pattern="https://.*";
+ i.value=obj[key]||"";i.oninput=()=>obj[key]=i.value.trim();
+ wrap.append(i);
+ if(key==="text"||key==="body")wrap.append(el("small",{textContent:"Пустая строка — новый абзац. «## » в начале абзаца — подзаголовок."}));
+ return wrap;
+}
+
+function editor(kind,index){
+ const S=SCHEMA[kind],isSite=kind==="site",isNew=index===undefined&&!isSite;
+ const obj=structuredClone(isSite?data.site:isNew?{}:data[kind][index]);
+ if(isNew&&S.f.some(f=>f[0]==="date"))obj.date=new Date().toLocaleDateString("sv-SE");
+ const form=el("form",{},...S.f.map(f=>field(f,obj)));
+ const bar=el("div",{},el("button",{className:"p",type:"submit",textContent:"Готово"})," ");
+ if(!isSite){const c=el("button",{type:"button",textContent:"Отмена"});c.onclick=()=>show(kind);bar.append(c)}
+ form.append(bar);
+ form.onsubmit=e=>{e.preventDefault();
+  if(isSite)data.site=obj;
+  else if(isNew){const base=slug(obj[S.title]);let id=base,n=2;while(data[kind].some(x=>x.id===id))id=base+"-"+n++;data[kind].unshift({id,...obj})}
+  else data[kind][index]=obj;
+  touch();show(kind);say("Изменение принято. Чтобы оно появилось на сайте, нажмите «Опубликовать на сайте».");
+ };
+ $("#view").replaceChildren(form);
+}
+
+function show(kind){
+ tab=kind;say("");
+ for(const b of $("#tabs").children)b.setAttribute("aria-pressed",b.dataset.k===kind);
+ if(kind==="site")return editor("site");
+ const S=SCHEMA[kind],add=el("button",{className:"p",textContent:"+ Добавить "+S.one});add.onclick=()=>editor(kind);
+ const rows=data[kind].map((x,i)=>{
+  const ed=el("button",{textContent:"Изменить"}),del=el("button",{textContent:"Удалить"});
+  ed.onclick=()=>editor(kind,i);
+  del.onclick=()=>{
+   if(kind==="authors"&&data.publications.some(p=>(p.authors||[]).includes(x.id)))return say("У этого автора есть публикации. Сначала уберите его из них.");
+   if(!confirm("Удалить «"+x[S.title]+"»?"))return;data[kind].splice(i,1);touch();show(kind)};
+  return el("div",{className:"it"},el("div",{},x[S.title]||"(без названия)",el("br"),el("small",{textContent:x.date||x.grade||""})),ed,del);
+ });
+ $("#view").replaceChildren(add,...rows);
+}
+
+async function enter(){
+ cfg={repo:$("#repo").value.trim().replace(/^https:\/\/github\.com\//,"").replace(/\/$/,""),branch:$("#branch").value.trim()||"main",token:$("#token").value.trim()};
+ if(!/^[\w.-]+\/[\w.-]+$/.test(cfg.repo)||!cfg.token)return say("Заполните репозиторий (логин/название) и ключ.");
+ say("Загружаю…");
+ try{await load()}catch(e){return say(e.message)}
+ try{const s=$("#keep").checked?localStorage:sessionStorage;s.setItem("bsadmin",JSON.stringify(cfg))}catch(e){}
+ $("#token").value="";$("#login").hidden=true;$("#panel").hidden=false;show(tab);
+}
+
+for(const k in SCHEMA){const b=el("button",{textContent:SCHEMA[k].name});b.dataset.k=k;b.onclick=()=>show(k);$("#tabs").append(b)}
+$("#enter").onclick=enter;$("#publish").onclick=publish;
+$("#out").onclick=()=>{if(dirty&&!confirm("Неопубликованные изменения пропадут. Выйти?"))return;try{localStorage.removeItem("bsadmin");sessionStorage.removeItem("bsadmin")}catch(e){}dirty=false;location.reload()};
+addEventListener("beforeunload",e=>{if(dirty)e.preventDefault()});
+(()=>{
+ if(location.hostname.endsWith(".github.io")){const u=location.hostname.split(".")[0],p=location.pathname.split("/").filter(x=>x&&!x.endsWith(".html"))[0];$("#repo").value=u+"/"+(p||u+".github.io")}
+ let c=null;try{c=JSON.parse(localStorage.getItem("bsadmin")||sessionStorage.getItem("bsadmin"))}catch(e){}
+ if(c){$("#repo").value=c.repo;$("#branch").value=c.branch;$("#token").value=c.token;$("#keep").checked=!!localStorage.getItem("bsadmin");enter()}
+})();
+</script>
+</body>
+</html>
